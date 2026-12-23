@@ -35,7 +35,7 @@ jobs:
           PROTO="https://"
           GS_HOST="https://googlesource.com"
           CLANG_PATH="platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r530567.tar.gz"
-          curl -sL "${PROTO}${GS_HOST}/${CLANG_PATH}" | tar -xz -C clang
+          curl -fSL "${PROTO}${GS_HOST}/${CLANG_PATH}" | tar -xz -C clang
 
       - name: Wire rtl8192eu into kernel tree
         run: |
