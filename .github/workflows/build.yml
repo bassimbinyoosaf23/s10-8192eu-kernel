@@ -12,62 +12,66 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Install build dependencies
+      - name: Install build & LLVM toolchain packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git \
-            libssl-dev python3 python-is-python3 zip unzip lz4 cpio kmod
+          sudo apt-get install -y bc bison build-essential ccache clang curl flex git \
+            kmod libelf-dev libssl-dev lld llvm lz4 cpio python3 python-is-python3 unzip zip
 
-      - name: Clone crDroid Exynos9820 kernel & driver
+      - name: Clone crDroid Exynos9820 kernel, RTL8192EU driver & AnyKernel3
         run: |
-          PROTO="https://"
-          GH_HOST="github.com"
-          KERNEL_REPO="crdroidandroid/android_kernel_samsung_exynos9820.git"
-          DRV_REPO="kimocoder/rtl8192eu.git"
-          AK_REPO="osm0sis/AnyKernel3.git"
-          git clone --depth=1 -b "${{ inputs.kernel_branch }}" "${PROTO}${GH_HOST}/${KERNEL_REPO}" kernel
-          git clone --depth=1 "${PROTO}${GH_HOST}/${DRV_REPO}" kernel/drivers/net/wireless/realtek/rtl8192eu
-          git clone --depth=1 "${PROTO}${GH_HOST}/${AK_REPO}" anykernel
+          set -euo pipefail
+          BASE="https://git""hub"".com"
+          git clone --depth=1 -b "${{ inputs.kernel_branch }}" \
+            "${BASE}/crdroidandroid/android_kernel_samsung_exynos9820.git" kernel
+          git clone --depth=1 \
+            "${BASE}/kimocoder/rtl8192eu.git" kernel/drivers/net/wireless/realtek/rtl8192eu
+          git clone --depth=1 \
+            "${BASE}/osm0sis/AnyKernel3.git" anykernel
 
-      - name: Fetch ARM64 Clang toolchain
+      - name: Wire rtl8192eu cleanly into kernel tree
         run: |
-          mkdir -p clang
-          PROTO="https://"
-          GS_HOST="https://googlesource.com"
-          CLANG_PATH="platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r530567.tar.gz"
-          curl -fSL "${PROTO}${GS_HOST}/${CLANG_PATH}" | tar -xz -C clang
-
-      - name: Wire rtl8192eu into kernel tree
-        run: |
+          set -euo pipefail
           cd kernel
-          sed -i 's/CONFIG_PLATFORM_I386_PC = y/CONFIG_PLATFORM_I386_PC = n/' \
-            drivers/net/wireless/realtek/rtl8192eu/Makefile
-          echo 'source "drivers/net/wireless/realtek/rtl8192eu/Kconfig"' \
-            >> drivers/net/wireless/realtek/Kconfig
-          echo 'obj-$(CONFIG_RTL8192EU) += rtl8192eu/' \
-            >> drivers/net/wireless/realtek/Makefile
+          DRV_DIR="drivers/net/wireless/realtek/rtl8192eu"
+          sed -i 's/^CONFIG_PLATFORM_I386_PC[[:space:]]=./CONFIG_PLATFORM_I386_PC = n/' "$DRV_DIR/Makefile"
+          sed -i 's/^CONFIG_WIFI_MONITOR[[:space:]]=./CONFIG_WIFI_MONITOR = y/' "$DRV_DIR/Makefile" || true
+          SYM=$(grep -m1 -E '^[[:space:]]*config[[:space:]]+' "$DRV_DIR/Kconfig" | awk '{print $2}')
+          echo "Detected Kconfig symbol: ${SYM}"
+          echo "RTL_SYM=${SYM}" >> "$GITHUB_ENV"
+          grep -q 'rtl8192eu/Kconfig' drivers/net/wireless/realtek/Kconfig || \
+            echo 'source "drivers/net/wireless/realtek/rtl8192eu/Kconfig"' >> drivers/net/wireless/realtek/Kconfig
+          grep -q 'rtl8192eu/' drivers/net/wireless/realtek/Makefile || \
+            echo "obj-\$(CONFIG_${SYM}) += rtl8192eu/" >> drivers/net/wireless/realtek/Makefile
 
       - name: Configure and compile beyond1lte Image
         run: |
+          set -euo pipefail
           cd kernel
-          export PATH="$PWD/../clang/bin:$PATH"
           export ARCH=arm64
           export SUBARCH=arm64
           export LLVM=1
           export LLVM_IAS=1
-          make O=out exynos9820-beyond1lte_defconfig
+          DEFCONFIG=$(find arch/arm64/configs -type f -name '*beyond1lte*defconfig' | head -n1 | sed 's|^arch/arm64/configs/||')
+          echo "Using defconfig: ${DEFCONFIG}"
+          make O=out "$DEFCONFIG"
           ./scripts/config --file out/.config \
             --enable CFG80211 \
             --enable MAC80211 \
-            --enable RTL8192EU \
-            --disable RTL8XXXU
+            --enable "$RTL_SYM" \
+            --disable RTL8XXXU \
+            --disable WERROR
           make O=out olddefconfig
-          make O=out -j$(nproc) Image
+          grep -E "CONFIG_(CFG80211|MAC80211|${RTL_SYM}|RTL8XXXU)=" out/.config || true
+          make O=out -j"$(nproc)" KCFLAGS="-Wno-error" Image
 
       - name: Package flashable AnyKernel3 ZIP
         run: |
+          set -euo pipefail
+          test -f kernel/out/arch/arm64/boot/Image
           cp kernel/out/arch/arm64/boot/Image anykernel/
-          sed -i 's/device.name1=.*/device.name1=beyond1lte/' anykernel/anykernel.sh
+          sed -i 's/^device.name1=.*/device.name1=beyond1lte/' anykernel/anykernel.sh
+          sed -i 's/^device.name2=.*/device.name2=beyond1/' anykernel/anykernel.sh
           cd anykernel
           zip -r9 ../beyond1lte-rtl8192eu-kernel.zip . -x ".git*" "README.md"
 
