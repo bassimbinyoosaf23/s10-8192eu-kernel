@@ -34,6 +34,8 @@ jobs:
           set -euo pipefail
           cd kernel
           DRV_DIR="drivers/net/wireless/realtek/rtl8192eu"
+          find "$DRV_DIR" -type f \( -name 'Makefile' -o -name '*.mk' \) -exec \
+            sed -i 's/\$(shell pwd)/\$(abspath \$(srctree)\/\$(src))/g; s/\$(PWD)/\$(abspath \$(srctree)\/\$(src))/g' {} +
           sed -i 's/^CONFIG_PLATFORM_I386_PC[[:space:]]=./CONFIG_PLATFORM_I386_PC = n/' "$DRV_DIR/Makefile"
           sed -i 's/^CONFIG_WIFI_MONITOR[[:space:]]=./CONFIG_WIFI_MONITOR = y/' "$DRV_DIR/Makefile" || true
           SYM=$(grep -m1 -E '^[[:space:]]*config[[:space:]]+' "$DRV_DIR/Kconfig" | awk '{print $2}')
