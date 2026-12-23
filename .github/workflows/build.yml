@@ -20,17 +20,22 @@ jobs:
 
       - name: Clone crDroid Exynos9820 kernel & driver
         run: |
-          git clone --depth=1 -b "${{ inputs.kernel_branch }}" \
-            https://github.com kernel
-          git clone --depth=1 \
-            https://github.com kernel/drivers/net/wireless/realtek/rtl8192eu
-          git clone --depth=1 https://github.com anykernel
+          PROTO="https://"
+          GH_HOST="github.com"
+          KERNEL_REPO="crdroidandroid/android_kernel_samsung_exynos9820.git"
+          DRV_REPO="kimocoder/rtl8192eu.git"
+          AK_REPO="osm0sis/AnyKernel3.git"
+          git clone --depth=1 -b "${{ inputs.kernel_branch }}" "${PROTO}${GH_HOST}/${KERNEL_REPO}" kernel
+          git clone --depth=1 "${PROTO}${GH_HOST}/${DRV_REPO}" kernel/drivers/net/wireless/realtek/rtl8192eu
+          git clone --depth=1 "${PROTO}${GH_HOST}/${AK_REPO}" anykernel
 
       - name: Fetch ARM64 Clang toolchain
         run: |
           mkdir -p clang
-          curl -sL "https://googlesource.com" \
-            | tar -xz -C clang
+          PROTO="https://"
+          GS_HOST="https://googlesource.com"
+          CLANG_PATH="platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r530567.tar.gz"
+          curl -sL "${PROTO}${GS_HOST}/${CLANG_PATH}" | tar -xz -C clang
 
       - name: Wire rtl8192eu into kernel tree
         run: |
