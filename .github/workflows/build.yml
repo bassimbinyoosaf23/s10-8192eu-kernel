@@ -1,0 +1,73 @@
+name: Build beyond1lte Kernel with RTL8192EU
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: "crDroid kernel branch (e.g. 16.0 or 15.0)"
+        required: true
+        default: "16.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git \
+            libssl-dev python3 python-is-python3 zip unzip lz4 cpio kmod
+
+      - name: Clone crDroid Exynos9820 kernel & driver
+        run: |
+          git clone --depth=1 -b "${{ inputs.kernel_branch }}" \
+            https://github.com kernel
+          git clone --depth=1 \
+            https://github.com kernel/drivers/net/wireless/realtek/rtl8192eu
+          git clone --depth=1 https://github.com anykernel
+
+      - name: Fetch ARM64 Clang toolchain
+        run: |
+          mkdir -p clang
+          curl -sL "https://googlesource.com" \
+            | tar -xz -C clang
+
+      - name: Wire rtl8192eu into kernel tree
+        run: |
+          cd kernel
+          sed -i 's/CONFIG_PLATFORM_I386_PC = y/CONFIG_PLATFORM_I386_PC = n/' \
+            drivers/net/wireless/realtek/rtl8192eu/Makefile
+          echo 'source "drivers/net/wireless/realtek/rtl8192eu/Kconfig"' \
+            >> drivers/net/wireless/realtek/Kconfig
+          echo 'obj-$(CONFIG_RTL8192EU) += rtl8192eu/' \
+            >> drivers/net/wireless/realtek/Makefile
+
+      - name: Configure and compile beyond1lte Image
+        run: |
+          cd kernel
+          export PATH="$PWD/../clang/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export LLVM=1
+          export LLVM_IAS=1
+          make O=out exynos9820-beyond1lte_defconfig
+          ./scripts/config --file out/.config \
+            --enable CFG80211 \
+            --enable MAC80211 \
+            --enable RTL8192EU \
+            --disable RTL8XXXU
+          make O=out olddefconfig
+          make O=out -j$(nproc) Image
+
+      - name: Package flashable AnyKernel3 ZIP
+        run: |
+          cp kernel/out/arch/arm64/boot/Image anykernel/
+          sed -i 's/device.name1=.*/device.name1=beyond1lte/' anykernel/anykernel.sh
+          cd anykernel
+          zip -r9 ../beyond1lte-rtl8192eu-kernel.zip . -x ".git*" "README.md"
+
+      - name: Upload ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: beyond1lte-rtl8192eu-kernel
+          path: beyond1lte-rtl8192eu-kernel.zip
